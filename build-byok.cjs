@@ -69,6 +69,8 @@ change('apiKeyPlaceholder:"请输入 API Key"', 'apiKeyPlaceholder:"请输入 "+
 change('apiKeyPlaceholder:"Enter API Key"', 'apiKeyPlaceholder:"Enter "+BYOK.config.label+" API Key"');
 change('apiKeyStart:"输入 API Key 开始使用"','apiKeyStart:BYOK.modelName+" · 国内站 API Key"');
 change('apiKeyStart:"Enter an API Key to get started"','apiKeyStart:BYOK.modelName+" · China API key"');
+change('(0,a.jsx)("span",{className:nx.F0,children:n("search")})',
+       'BYOK.ds?(0,a.jsx)("span",{className:nx.F0,children:n("search")}):null');
 change('deactivatedSearchTooltip:"按需搜索网页"','deactivatedSearchTooltip:BYOK.ds?"按需搜索网页":"按需联网，搜索费 0.03 元/次，另计模型用量"');
 change('deactivatedSearchTooltip:"Search the web when necessary"','deactivatedSearchTooltip:BYOK.ds?"Search when needed":"CNY 0.03 per search plus model usage"');
 const pick='BYOK.picker(a.jsx,()=>ev.getState().importingHistory||Object.keys(ev.getState().streaming).length>0||eL.size>0,()=>Array.from(H.getState().drafts.values()).some(q=>q.text||q.attachments.length),';
