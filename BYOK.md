@@ -8,6 +8,8 @@
 | MiniMax M4 | Low / Medium / High / Max | Messages 服务端搜索 |
 | Kimi K3.1 Pro | Low / High / Max | Responses 服务端搜索 |
 
+思考强度滑杆支持鼠标和触屏拖动，向右拖动会调高档位。三家均可在输入框上传图片：MiniMax 支持 JPEG、PNG、GIF、WebP，Kimi 另支持 BMP、HEIC、HEIF；MiniMax 和 Kimi 单张图片不超过 10 MB。
+
 打开「智能搜索」后，模型按需检索。点击回答中的网页数量查看来源。搜索和模型调用可能分别计费。MiniMax 返回 `pause_turn` 时页面最多自动追加一次请求。平台未触发搜索时，回答不会显示搜索记录。
 
 ## 记忆命中
@@ -24,11 +26,11 @@
 - 每家分别保存密钥、聊天历史和思考、搜索偏好。切换平台会重载页面，未发送的草稿可能丢失。生成过程中请先按停止。没有跨平台自动续聊。用 `/compress` 压缩较早的对话，调用当前平台模型，不开启搜索。
 - 同一浏览器和站点下沿用原 DS 与 MiniMax 试用版存储。浏览器可能按文件路径区分本地文件存储。保留的 DS 单平台入口为 `deepseek.html`。
 - 密钥以明文保存在浏览器 localStorage。同源脚本可以读到这些数据。请在可信设备和站点使用个人密钥，不要将密钥写入代码或提交到仓库。
-- 附件、语音、历史 ZIP 导入保留在 DS 模式。MiniMax 和 Kimi 以文本为主，可导出历史。
+- 语音、非图片附件和历史 ZIP 导入保留在 DS 模式。三家均可导出历史。
 
 ## 开发与验证
 
-`static/js/providers.js` 负责平台选择、请求限制、流式事件转换与搜索结果。原始静态包 `static/js/main.7c4ddc9d.js` 保持原样。`build-byok.cjs` 将原包适配为 `static/js/byok.js`，上游文件哈希与预期不符时停止。
+`static/js/providers.js` 负责平台选择、请求限制、图片校验与读取、滑杆拖动、流式事件转换与搜索结果。原始静态包 `static/js/main.7c4ddc9d.js` 保持原样。`build-byok.cjs` 将原包适配为 `static/js/byok.js`，上游文件哈希与预期不符时停止。
 
 - `node build-byok.cjs` 只在内存中预演生成。
 - `node build-byok.cjs --check` 检查生成文件是否一致。

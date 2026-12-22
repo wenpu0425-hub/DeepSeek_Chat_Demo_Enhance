@@ -37,6 +37,57 @@
 .byok-group button:focus-visible { outline: 2px solid #6382f7; outline-offset: 1px; }
 .byok-model { color: var(--dsw-alias-label-caption); font-size: 12px; }
 .byok-settings { padding: 0 0 14px; flex-direction: column; align-items: flex-start; }
+.thinkingControl-ed6f47 input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: clamp(72px, 22vw, 108px);
+  height: 28px;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  touch-action: pan-y;
+  outline: none;
+}
+.thinkingControl-ed6f47 input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(120,136,166,.3);
+  background: color-mix(in srgb, currentColor 22%, transparent);
+}
+.thinkingControl-ed6f47 input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  margin-top: -6px;
+  box-sizing: border-box;
+  border: 3px solid var(--dsw-specific-input-major, #fff);
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 1px 4px rgba(15,33,69,.28);
+}
+.thinkingControl-ed6f47 input[type="range"]::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(120,136,166,.3);
+  background: color-mix(in srgb, currentColor 22%, transparent);
+}
+.thinkingControl-ed6f47 input[type="range"]::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  box-sizing: border-box;
+  border: 3px solid var(--dsw-specific-input-major, #fff);
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 1px 4px rgba(15,33,69,.28);
+}
+.thinkingControl-ed6f47 input[type="range"]:focus-visible {
+  outline: 2px solid #6382f7;
+  outline-offset: 2px;
+  border-radius: 999px;
+}
 @media (max-width:540px) {
   .byok-pick:not(.byok-settings) .byok-model { display:none; }
   .byok-group button { padding: 6px 10px; }
@@ -45,5 +96,5 @@
 }
 @media (max-width:380px) {
   .byok-group button { padding: 5px 8px; }
-  .thinkingControl-ed6f47 input { width:38px; }
+  .thinkingControl-ed6f47 input[type="range"] { width: 72px; }
 }

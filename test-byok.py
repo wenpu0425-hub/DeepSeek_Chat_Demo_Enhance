@@ -1,9 +1,25 @@
 """Browser regression with mock SSE only. Run: python -X utf8 test-byok.py"""
+import base64
 import json
+import struct
+import zlib
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 SITE = Path(__file__).with_name('index.html').resolve().as_uri()
+
+
+def pixel_png():
+    def chunk(kind, data):
+        body = kind + data
+        return struct.pack('>I', len(data)) + body + struct.pack('>I', zlib.crc32(body) & 0xffffffff)
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 2, 0, 0, 0)) +
+            chunk(b'IDAT', zlib.compress(b'\x00\xff\x00\x00')) + chunk(b'IEND', b''))
+
+
+PNG = pixel_png()
+PNG_B64 = base64.b64encode(PNG).decode()
+PNG_URL = 'data:image/png;base64,' + PNG_B64
 PROFILES = [
     ('DeepSeek','chat-demo','https://api.deepseek.com','deepseek-flash',['off','low','high','max']),
     ('MiniMax','minimax-preview','https://api.minimax.cn','MiniMax-M4',['low','medium','high','max']),
@@ -75,6 +91,10 @@ def run(browser):
                 assert r.url==origin+('/models' if ds else '/v1/models')
                 assert r.headers.get('authorization')=='Bearer '+key
                 return route.fulfill(json={'data':[{'id':model}]})
+            if ds and r.url==origin+'/anthropic/v1/files':
+                assert r.headers.get('x-api-key')==key
+                assert b'pixel.png' in (r.post_data_buffer or b'')
+                return route.fulfill(json={'id':'file_pixel'})
             assert r.url==origin+('/v1/responses' if is_kimi else '/anthropic/v1/messages')
             if ds:
                 assert r.headers.get('x-api-key')==key
@@ -109,6 +129,7 @@ def run(browser):
         return page.get_by_role('button',name=label,exact=True)
     def send(value):
         page.locator('main textarea').fill(value)
+        page.wait_for_function("""() => document.querySelector('main button[aria-label="发送"]')?.getAttribute('aria-disabled') === 'false'""")
         button('发送').click()
     def see(text):
         page.get_by_text(text,exact=True).first.wait_for()
@@ -130,7 +151,9 @@ def run(browser):
             if button('关闭').is_visible():
                 button('关闭').click()
             assert page.locator('input[type=range]').get_attribute('max')==str(len(levels)-1)
-            assert button('上传文件').is_visible()==ds
+            assert button('上传文件').is_visible()
+            if not ds:
+                assert page.locator('input[type=file]').get_attribute('accept')=='image/*'
             assert button('智能搜索').get_attribute('aria-pressed')=='false'
             send('/remember 记忆-'+name)
             shared += '\n记忆-'+name
@@ -142,6 +165,10 @@ def run(browser):
                     page.get_by_role('slider').press('ArrowRight')
                 if j in (1,2):
                     button('智能搜索').click()
+                if j==2:
+                    page.locator('input[type=file]').set_input_files(
+                        [dict(name='pixel.png',mimeType='image/png',buffer=PNG)])
+                    page.locator('img[alt="pixel.png"]').wait_for()
                 prior=len(calls)
                 send(name+' 问题'+str(j)+('原始材料'*130 if not j else ''))
                 expected=prior+(2 if name=='MiniMax' and j==1 else 1)
@@ -178,6 +205,32 @@ def run(browser):
                     assert name+'回答1' in str(body)
                     if name=='MiniMax':
                         assert 'mock-signature' in str(body)
+                    if ds:
+                        assert 'file_pixel' in json.dumps(body)
+                    elif name=='MiniMax':
+                        raw=body['messages'][-1]['content']
+                        assert dict(type='image',source=dict(type='base64',media_type='image/png',data=PNG_B64)) in raw
+                        assert any(b.get('type')=='text' and '问题2' in b.get('text','') for b in raw)
+                        assert 'data:image' not in json.dumps(body)
+                    else:
+                        raw=body['input'][-1]['content']
+                        assert isinstance(raw,list)
+                        assert dict(type='input_image',image_url=PNG_URL) in raw
+                        assert any(b.get('type')=='input_text' and '问题2' in b.get('text','') for b in raw)
+            if name=='MiniMax':
+                slider=page.get_by_role('slider')
+                box=slider.bounding_box()
+                y=box['y']+box['height']/2
+                page.mouse.move(box['x']+box['width']-3,y)
+                page.mouse.down()
+                page.mouse.move(box['x']+3,y,steps=8)
+                page.mouse.up()
+                assert slider.input_value()=='0'
+                page.mouse.move(box['x']+3,y)
+                page.mouse.down()
+                page.mouse.move(box['x']+box['width']-3,y,steps=8)
+                page.mouse.up()
+                assert slider.input_value()==str(len(levels)-1)
             send('/compress')
             page.get_by_text('上下文已压缩',exact=False).first.wait_for()
             assert not calls[-1].get('tools')
@@ -185,8 +238,12 @@ def run(browser):
             send('继续')
             see(name+'回答'+str(nxt))
             assert '压缩摘要' in str(calls[-1]) and '原始材料' not in str(calls[-1])
+            if ds:
+                assert 'file_pixel' in json.dumps(calls[-1])
+            else:
+                assert PNG_B64 in json.dumps(calls[-1])
             assert not errors,errors
-            print('PASS',name,'auth, efforts, search on/off, SSE, memory, summary, multi-turn')
+            print('PASS',name,'auth, image upload, efforts, search on/off, SSE, memory, summary, multi-turn')
         assert sorted(page.evaluate('indexedDB.databases().then(d=>d.map(x=>x.name))'))==sorted(p[1] for p in PROFILES)
         page.locator('main').get_by_role('button',name='DeepSeek',exact=True).click()
         page.wait_for_url(SITE+'?provider=deepseek')
@@ -225,6 +282,33 @@ def run(browser):
         assert page.evaluate("localStorage.getItem('chat-demo:global-memory')")=='📌 旧偏好'
         assert not errors,errors
         print('PASS shared memory migration, deduplication, cross-tab edits, clear and reload')
+
+        page.goto(SITE+'?provider=minimax')
+        page.set_viewport_size(dict(width=390,height=844))
+        page.wait_for_timeout(220)
+        slider=page.get_by_role('slider')
+        slider.wait_for()
+        slider.scroll_into_view_if_needed()
+        slider.focus()
+        slider.press('Home')
+        assert slider.input_value()=='0'
+        box=slider.bounding_box()
+        assert box and box['width']>=72
+        cdp=context.new_cdp_session(page)
+        cdp.send('Emulation.setTouchEmulationEnabled',{'enabled':True,'maxTouchPoints':1})
+        x0,x1=box['x']+9,box['x']+box['width']-9
+        y=box['y']+box['height']/2
+        cdp.send('Input.dispatchTouchEvent',{'type':'touchStart','touchPoints':[{'x':x0,'y':y,'id':1}]})
+        for step in range(1,6):
+            cdp.send('Input.dispatchTouchEvent',{'type':'touchMove','touchPoints':[{'x':x0+(x1-x0)*step/5,'y':y,'id':1}]})
+        cdp.send('Input.dispatchTouchEvent',{'type':'touchEnd','touchPoints':[]})
+        assert slider.input_value()=='3',slider.input_value()
+        page.reload()
+        slider=page.get_by_role('slider')
+        slider.wait_for()
+        assert slider.input_value()=='3'
+        assert not errors,errors
+        print('PASS continuous slider drag with mouse and touch, persisted level')
     except Exception:
         print(page.locator('body').inner_text()[-550:],errors)
         raise

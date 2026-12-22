@@ -41,6 +41,96 @@ const BYOK = (() => {
   const modelName = ds ? 'DeepSeek Flash' : mm ? 'MiniMax M4' : 'Kimi K3.1 Pro';
   document.title = modelName + ' · BYOK';
   const cn = () => document.documentElement.lang !== 'en' && !document.documentElement.lang.startsWith('en-');
+  const imageExt = {jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',webp:'image/webp',
+    bmp:'image/bmp',heic:'image/heic',heif:'image/heif'};
+  const mmMimes = ['image/jpeg','image/png','image/gif','image/webp'];
+  const kimiMimes = [...mmMimes,'image/bmp','image/heic','image/heif'];
+  const maxImageBytes = 10 * 1024 * 1024;
+  function imageMime(file) {
+    let type = String(file.type || '').toLowerCase();
+    if (type === 'image/jpg') type = 'image/jpeg';
+    if (!type) type = imageExt[String(file.name || '').split('.').pop().toLowerCase()] || '';
+    return type;
+  }
+  function checkFiles(files, notify) {
+    if (ds) return files;
+    const zh = cn(), allowed = mm ? mmMimes : kimiMimes, list = Array.from(files || []);
+    if (!list.length) return null;
+    for (const file of list) {
+      const mime = imageMime(file);
+      if (!String(file.type || '').startsWith('image/') && !mime) {
+        notify(zh ? '仅支持上传图片文件' : 'Only image files can be uploaded');
+        return null;
+      }
+      if (!allowed.includes(mime)) {
+        notify(zh ? (mm ? 'MiniMax 仅支持 JPEG、PNG、GIF、WebP 图片' : 'Kimi 仅支持 JPEG、PNG、GIF、WebP、BMP、HEIC、HEIF 图片')
+          : (mm ? 'MiniMax supports JPEG, PNG, GIF and WebP images only' : 'Kimi supports JPEG, PNG, GIF, WebP, BMP, HEIC and HEIF images only'));
+        return null;
+      }
+      if (!file.size) {
+        notify(zh ? '图片文件为空' : 'The image file is empty');
+        return null;
+      }
+      if (file.size > maxImageBytes) {
+        notify(zh ? '单张图片不能超过 10 MB' : 'Each image must be 10 MB or smaller');
+        return null;
+      }
+    }
+    return list.map(file => {
+      const mime = imageMime(file);
+      return file.type === mime ? file
+        : new File([file], file.name || ('image.' + (mime === 'image/jpeg' ? 'jpg' : mime.split('/')[1])),
+          {type:mime,lastModified:file.lastModified});
+    });
+  }
+  function upload(file, signal) {
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) { reject(signal.reason || new Error('已取消')); return; }
+      const reader = new FileReader();
+      const cleanup = () => signal?.removeEventListener('abort', abort);
+      const abort = () => { reader.abort(); reject(signal.reason || new Error('已取消')); };
+      signal?.addEventListener('abort', abort, {once:true});
+      reader.onerror = () => { cleanup(); reject(new Error(cn() ? '读取图片失败' : 'Could not read the image')); };
+      reader.onabort = () => { cleanup(); reject(signal?.reason || new Error('已取消')); };
+      reader.onload = () => {
+        cleanup();
+        const url = String(reader.result || '');
+        if (!/^data:image\/[a-z0-9.+-]+;base64,/i.test(url)) {
+          reject(new Error(cn() ? '图片格式不受支持' : 'Unsupported image format'));
+          return;
+        }
+        resolve(url);
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+  function slider(levels, set) {
+    return function onPointerDown(e) {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      const el = e.currentTarget, rect = el.getBoundingClientRect();
+      if (!rect.width) return;
+      e.preventDefault();
+      el.focus({preventScroll:true});
+      const pad = Math.min(9, rect.width / 2);
+      let last;
+      const apply = ev => {
+        const ratio = Math.max(0, Math.min(1, (ev.clientX - rect.left - pad) / (rect.width - pad * 2)));
+        const index = Math.round(ratio * (levels.length - 1));
+        el.value = String(index);
+        if (levels[index] !== last) { last = levels[index]; set(levels[index]); }
+      };
+      apply(e);
+      const move = ev => apply(ev);
+      const end = () => {
+        window.removeEventListener('pointermove', move, true);
+        window.removeEventListener('pointerup', end, true);
+        window.removeEventListener('pointercancel', end, true);
+      };
+      window.addEventListener('pointermove', move, true);
+      window.addEventListener('pointerup', end, true);
+      window.addEventListener('pointercancel', end, true);
+    };
+  }
   function picker(jsx, busy, dirty, settings) {
     const zh = cn();
     function switchTo(next) {
@@ -74,12 +164,42 @@ const BYOK = (() => {
     ].some(path => url === config.origin + path))) throw Error('当前模型不支持此操作');
     return fetch(url,{...opts,credentials:'omit',redirect:'error'});
   }
+  function imageURL(block) {
+    const source = block.source || {};
+    return source.type === 'base64' ? 'data:' + source.media_type + ';base64,' + source.data : source.url || '';
+  }
+  function mmContent(blocks) {
+    return blocks.map(block => {
+      if (block.type !== 'image') return block;
+      const match = /^data:([^;,]+);base64,([\s\S]+)$/i.exec(imageURL(block));
+      if (!match) throw Error('图片数据无效，请重新上传');
+      return {type:'image',source:{type:'base64',media_type:match[1],data:match[2]}};
+    });
+  }
+  function kimiContent(role, blocks) {
+    if (!blocks.some(b=>b.type==='image'))
+      return blocks.filter(b=>b.type==='text').map(b=>b.text).join('\n');
+    return blocks.filter(b=>b.type==='text'||b.type==='image').map(b=>
+      b.type==='image' ? {type:'input_image',image_url:imageURL(b)}
+        : {type:role==='assistant'?'output_text':'input_text',text:b.text});
+  }
   function payload(t) {
+    let imageChars = 0;
     const history = t.messages.filter(m=>m.role !== 'latest_reminder').map(({role,content}) => {
       if (role !== 'assistant' && role !== 'user') throw Error('无法识别消息角色');
       const blocks = typeof content === 'string' ? [{type:'text',text:content}] : content;
-      if (blocks.some(b=>!['text','thinking'].includes(b.type))) throw Error('当前模型仅支持文本');
-      return {role,content:mm ? blocks : blocks.filter(b=>b.type==='text').map(b=>b.text).join('\n')};
+      if (blocks.some(b=>!['text','thinking','image'].includes(b.type))) throw Error('当前模型仅支持文本和图片');
+      if (role === 'assistant' && blocks.some(b=>b.type==='image')) throw Error('图片只能由用户发送');
+      for (const block of blocks) if (block.type === 'image') {
+        const url = imageURL(block);
+        if (!/^data:image\/(?:jpeg|png|gif|webp|bmp|heic|heif);base64,/i.test(url))
+          throw Error('图片数据无效，请重新上传');
+        if (mm && !/^data:image\/(?:jpeg|png|gif|webp);base64,/i.test(url))
+          throw Error('MiniMax 仅支持 JPEG、PNG、GIF、WebP 图片');
+        imageChars += url.length;
+        if (imageChars > 64 * 1024 * 1024) throw Error('图片总量过大，请压缩或减少图片后重试');
+      }
+      return {role,content:mm ? mmContent(blocks) : kimiContent(role,blocks)};
     });
     const search = t.tools?.some(tool=>tool.name==='deepseek_web_search');
     const effort = config.levels.includes(t.output_config?.effort) ? t.output_config.effort : 'low';
@@ -260,5 +380,5 @@ const BYOK = (() => {
     }
     throw new ApiError('interrupted','流式响应中断');
   }
-  return Object.freeze({ds,mm,config,modelName,picker,send,verifyURL,stream,memoryKey,readMemory,syncMemory});
+  return Object.freeze({ds,mm,config,modelName,picker,send,verifyURL,stream,memoryKey,readMemory,syncMemory,checkFiles,upload,slider});
 })();

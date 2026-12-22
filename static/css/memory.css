@@ -71,7 +71,7 @@
   .functionRow-ed6f47 .toggle-ed6f47 { height:38px; padding-inline:9px; border-radius:20px; }
   .functionRow-ed6f47 .sendButton-ed6f47 { height:40px; width:40px; }
   .functionRow-ed6f47 .right-ed6f47 { gap:4px; }
-  .functionRow-ed6f47 .thinkingControl-ed6f47 input { height:32px; width:clamp(44px,13vw,75px); }
+  .functionRow-ed6f47 .thinkingControl-ed6f47 input { height:32px; width:clamp(72px,22vw,108px); }
   .wrapper-ed6f47 .mirror-ed6f47 { max-height:min(28dvh,160px); }
   @media (pointer:coarse) {
     .session-ed6f47:has(textarea:focus) .byok-pick { display:none; }

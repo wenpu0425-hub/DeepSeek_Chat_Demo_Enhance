@@ -8,15 +8,15 @@ This update to the [official DeepSeek Chat Demo](https://github.com/deepseek-ai/
 
 1. Open the app or download the full project, extract it and open `index.html`.
 2. Choose a provider above the message box or under **Settings → Data**. Enter an API key for that provider’s mainland China endpoint.
-3. Choose a reasoning level and enable search if needed. On touchscreens, Enter inserts a new line. Tap Send to submit.
+3. Drag the reasoning slider to choose a level and enable search if needed. On touchscreens, Enter inserts a new line. Tap Send to submit.
 
-| Model | Reasoning levels | Web search |
-| --- | --- | --- |
-| DeepSeek Flash | Off / Low / High / Max | Yes |
-| MiniMax M4 | Low / Medium / High / Max | Yes |
-| Kimi K3.1 Pro | Low / High / Max | Yes |
+| Model | Reasoning levels | Web search | Image upload |
+| --- | --- | --- | --- |
+| DeepSeek Flash | Off / Low / High / Max | Yes | Yes |
+| MiniMax M4 | Low / Medium / High / Max | Yes | Yes |
+| Kimi K3.1 Pro | Low / High / Max | Yes | Yes |
 
-With search enabled, the model decides when to search. Select the page count in a reply to see sources. Providers may bill search and model usage separately. Attachments, voice features and ZIP history import are available only in DeepSeek mode.
+The reasoning slider supports mouse and touch dragging; dragging right raises the level. All three providers accept images in the message box. MiniMax supports JPEG, PNG, GIF and WebP; Kimi also supports BMP, HEIC and HEIF. Images for MiniMax and Kimi must be 10 MB or smaller. With search enabled, the model decides when to search. Select the page count in a reply to see sources. Providers may bill search and model usage separately. Voice input, other files and ZIP history import remain DeepSeek-only.
 
 ## Memory and long conversations
 

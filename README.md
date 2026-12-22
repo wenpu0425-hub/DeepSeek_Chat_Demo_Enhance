@@ -8,15 +8,15 @@
 
 1. 打开在线版，或下载完整项目，解压后打开 `index.html`。
 2. 在输入框上方或「设置 → 数据管理」选择平台，填写对应平台的国内站 API Key。
-3. 选择思考强度，按需开启「智能搜索」。手机上回车换行，点发送按钮提交。
+3. 拖动思考强度滑杆选择档位，按需开启「智能搜索」。手机上回车换行，点发送按钮提交。
 
-| 模型 | 思考强度 | 联网搜索 |
-| --- | --- | --- |
-| DeepSeek Flash | Off / Low / High / Max | 支持 |
-| MiniMax M4 | Low / Medium / High / Max | 支持 |
-| Kimi K3.1 Pro | Low / High / Max | 支持 |
+| 模型 | 思考强度 | 联网搜索 | 图片上传 |
+| --- | --- | --- | --- |
+| DeepSeek Flash | Off / Low / High / Max | 支持 | 支持 |
+| MiniMax M4 | Low / Medium / High / Max | 支持 | 支持 |
+| Kimi K3.1 Pro | Low / High / Max | 支持 | 支持 |
 
-开启搜索后，模型自行判断是否检索。点击回答中的网页数量查看来源。模型调用和搜索可能分别计费。附件、语音和历史 ZIP 导入目前仅在 DeepSeek 模式提供。
+思考强度滑杆支持鼠标和触屏拖动，向右拖动会调高档位。三家均可在输入框上传图片并提问。MiniMax 支持 JPEG、PNG、GIF、WebP，Kimi 另支持 BMP、HEIC、HEIF；MiniMax 和 Kimi 单张图片不超过 10 MB。开启搜索后，模型自行判断是否检索。点击回答中的网页数量查看来源。模型调用和搜索可能分别计费。语音、其他文件和历史 ZIP 导入目前仅在 DeepSeek 模式提供。
 
 ## 让模型记住什么
 

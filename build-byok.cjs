@@ -28,6 +28,9 @@ change('let ef="deepseek-flash",ep="该助手为DeepSeek，由深度求索公司
        'let ef=BYOK.config.model,ep=BYOK.ds?"该助手为DeepSeek，由深度求索公司创造。":"你是 "+BYOK.modelName+" 助手。"');
 change('ek(e)?.title||eg.add(s)', 'ek(e)?.title||(BYOK.ds?eg.add(s):eP(e,p=>({...p,title:n.question.content.trim().slice(0,32)})))');
 change('l.push(es(t),eo(n))','l.push(es(t),BYOK.mm?eo(n,!0,!0):eo(n))');
+change('let et=e=>e.flatMap(e=>{let{serverId:t,isImage:n}=e;return t?[{type:n?"image":"document",source:{type:"file",file_id:t}}]:[]}),',
+       'let et=e=>e.flatMap(e=>{let{serverId:t,isImage:n}=e;if(!t)return[];return BYOK.ds?[{type:n?"image":"document",source:{type:"file",file_id:t}}]:n?[{type:"image",source:{type:"url",url:t}}]:[]}),');
+change('t((await (0,g.QM)(e,l,w(r,i),a)).id)','t(BYOK.ds?(await (0,g.QM)(e,l,w(r,i),a)).id:await BYOK.upload(l,a))');
 change('href:"https://platform.deepseek.com/top_up"','href:BYOK.config.billing');
 change('("chat-demo",{upgrade','(BYOK.config.db,{upgrade');
 const settings=js.slice(js.indexOf('let l="chat-demo:api-key"'),js.indexOf('}},5725(e)'));
@@ -56,6 +59,8 @@ change('let r=["off","low","high","max"]','let r=BYOK.config.levels');
 change('thinkingLevel:(0,a.rf)(y)?y:"true"===m(BYOK.config.db+":thinking")?"high":"off"',
        'thinkingLevel:(0,a.rf)(y)?y:BYOK.ds&&"true"===m(BYOK.config.db+":thinking")?"high":BYOK.config.levels[0]');
 change('min:0,max:3,step:1,value:tY.vh.indexOf(h)','min:0,max:tY.vh.length-1,step:1,value:tY.vh.indexOf(h)');
+change('onChange:e=>(0,u.hF)(tY.vh[e.currentTarget.valueAsNumber])',
+       'onChange:e=>(0,u.hF)(tY.vh[e.currentTarget.valueAsNumber]),onPointerDown:BYOK.slider(tY.vh,v=>(0,u.hF)(v))');
 // Keep the original renderer but expose the actual query after the search completes.
 change('children:e}),(0,a.jsx)(tZ,{sources:n.results})','children:!BYOK.ds&&n.queries.length?e+" · "+n.queries.join(" / "):e}),(0,a.jsx)(tZ,{sources:n.results})');
 change('appName:"API 使用 demo"','appName:"BYOK Chat"');
@@ -69,11 +74,11 @@ change('deactivatedSearchTooltip:"Search the web when necessary"','deactivatedSe
 const pick='BYOK.picker(a.jsx,()=>ev.getState().importingHistory||Object.keys(ev.getState().streaming).length>0||eL.size>0,()=>Array.from(H.getState().drafts.values()).some(q=>q.text||q.attachments.length),';
 change('children:[(0,a.jsx)(nk,{items:l,onRetry:L,onRemove:E})','children:['+pick+'false),(0,a.jsx)(nk,{items:l,onRetry:L,onRemove:E})');
 change('children:[(0,a.jsx)(l5,{editor:i})','children:['+pick+'true),(0,a.jsx)(l5,{editor:i})');
-// No DS file references, voice clips or settings can leak into other providers.
+// No DS voice clips or settings can leak into other providers. Images work on all three.
 wrap('(0,a.jsx)(nL,{status:T.status','(0,a.jsx)(tO,{size:"m",tone:"primary",icon:(0,a.jsx)(tl,{})');
-wrap('(0,a.jsx)(tO,{size:"m",tone:"primary",icon:(0,a.jsx)(tl,{})','(0,a.jsx)("input",{ref:w,type:"file"');
-wrap('(0,a.jsx)("input",{ref:w,type:"file"','p&&t?(0,a.jsx)("button",{type:"button",className:nx.jo');
-change('let _=e=>{if(0===e.length||ev.getState().importingHistory','let _=e=>{if(!BYOK.ds)return nl("仅 DS 支持附件");if(0===e.length||ev.getState().importingHistory');
+change('hidden:!0,accept:x,onChange','hidden:!0,accept:BYOK.ds?x:"image/*",onChange');
+change('let _=e=>{if(0===e.length||ev.getState().importingHistory||!t8())return;',
+       'let _=e=>{if(0===e.length||ev.getState().importingHistory||!t8())return;if(!BYOK.ds&&!(e=BYOK.checkFiles(e,nl)))return;');
 change('lc=e=>{let{messageId:t,text:n}=e','lc=e=>{if(!BYOK.ds)return null;let{messageId:t,text:n}=e');
 change('(0,a.jsx)(sa,{}),(0,a.jsx)(sr,{}),(0,a.jsx)(se,{})','BYOK.ds?(0,a.jsx)(sa,{}):null,BYOK.ds?(0,a.jsx)(sr,{}):null,(0,a.jsx)(se,{})');
 change('(0,a.jsx)(sd,{historyImport:l,disabled:p})','BYOK.ds?(0,a.jsx)(sd,{historyImport:l,disabled:p}):null');
