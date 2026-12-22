@@ -1,0 +1,21 @@
+# Local credentials and developer settings
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+.vscode/
+.idea/
+
+# Local tooling and transient builds
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+node_modules/
+*.log
+Thumbs.db
+.DS_Store
+/static/js/byok.next.js
+/phone-preview.*
+/mobile-memory.png

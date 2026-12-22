@@ -1,0 +1,264 @@
+// Only the global memory is shared. Keep credentials and sessions provider-specific.
+const BYOK = (() => {
+  'use strict';
+  const providers = {
+    deepseek: {label:'DeepSeek', model:'deepseek-flash', db:'chat-demo', levels:['off','low','high','max'],
+      origin:'https://api.deepseek.com', models:'/models', billing:'https://platform.deepseek.com/top_up'},
+    minimax: {label:'MiniMax', model:'MiniMax-M4', db:'minimax-preview', levels:['low','medium','high','max'],
+      origin:'https://api.minimax.cn', models:'/v1/models', billing:'https://platform.minimaxi.com/'},
+    kimi: {label:'Kimi', model:'kimi-k3.1-pro', db:'kimi-byok', levels:['low','high','max'],
+      origin:'https://api.moonshot.cn', models:'/v1/models', billing:'https://platform.kimi.com/'}
+  };
+  const requested = new URL(location.href).searchParams.get('provider');
+  let saved;
+  try { saved = localStorage.getItem('byok:provider'); } catch {}
+  const id = [requested, saved, 'deepseek'].find(k => Object.hasOwn(providers, k));
+  const config = providers[id];
+  const memoryKey = 'byok:global-memory';
+  function readMemory() {
+    try {
+      const saved = localStorage.getItem(memoryKey);
+      if (saved !== null) return saved; // An explicit clear must survive reload.
+      const old = Object.values(providers).map(p =>
+        (localStorage.getItem(p.db + ':global-memory') || '').trim()).filter(Boolean);
+      const merged = [...new Set(old)].join('\n');
+      // Leave every legacy entry intact, even if the merged value exceeds 8000.
+      if (merged) {
+        try { localStorage.setItem(memoryKey, merged); } catch {}
+      }
+      return merged;
+    } catch { return ''; }
+  }
+  function syncMemory(store) {
+    const refresh = () => store.setState({globalMemory:readMemory()});
+    window.addEventListener('storage', e => {
+      if (e.key === memoryKey || e.key === null) refresh();
+    });
+    window.addEventListener('pageshow', e => { if (e.persisted) refresh(); });
+  }
+  const ds = id === 'deepseek';
+  const mm = id === 'minimax';
+  const modelName = ds ? 'DeepSeek Flash' : mm ? 'MiniMax M4' : 'Kimi K3.1 Pro';
+  document.title = modelName + ' · BYOK';
+  const cn = () => document.documentElement.lang !== 'en' && !document.documentElement.lang.startsWith('en-');
+  function picker(jsx, busy, dirty, settings) {
+    const zh = cn();
+    function switchTo(next) {
+      if (busy() || document.querySelector('[aria-busy="true"]')) {
+        alert(zh ? '请等待当前任务完成，或先停止生成。' : 'Finish or stop the current request first.');
+        return;
+      }
+      if ((dirty() || document.querySelector('input[type=password]')?.value) &&
+          !confirm(zh ? '切换模型会丢弃未提交的输入。继续切换吗？' : 'Discard unsent input and switch?')) return;
+      const url = new URL(location.href);
+      url.searchParams.set('provider', next);
+      try { localStorage.setItem('byok:provider', next); } catch {}
+      location.assign(url.href);
+    }
+    return jsx('div', {className:'byok-pick' + (settings ? ' byok-settings' : ''), children:[
+      jsx('div', {role:'group','aria-label':zh?'切换模型':'Switch model',className:'byok-group',
+        children:Object.entries(providers).map(([key, p]) => jsx('button', {
+          type:'button', 'aria-pressed':key===id, title:p.model, onClick:()=>key!==id && switchTo(key),
+          children:p.label
+        }, key))}, 'tabs'),
+      jsx('span',{className:'byok-model',children:settings
+        ? (zh?'三家共享全局记忆，密钥和聊天记录各自独立':'Shared memory · Separate keys and chat histories')
+        : modelName},'label')
+    ]});
+  }
+  const verifyURL = config.origin + config.models;
+  const endpoint = config.origin + (id === 'kimi' ? '/v1/responses' : '/anthropic/v1/messages');
+  function send(url, opts) {
+    if (url !== verifyURL && url !== endpoint && !(ds && [
+      '/anthropic/v1/files','/v1/tools/asr','/v1/tools/tts'
+    ].some(path => url === config.origin + path))) throw Error('当前模型不支持此操作');
+    return fetch(url,{...opts,credentials:'omit',redirect:'error'});
+  }
+  function payload(t) {
+    const history = t.messages.filter(m=>m.role !== 'latest_reminder').map(({role,content}) => {
+      if (role !== 'assistant' && role !== 'user') throw Error('无法识别消息角色');
+      const blocks = typeof content === 'string' ? [{type:'text',text:content}] : content;
+      if (blocks.some(b=>!['text','thinking'].includes(b.type))) throw Error('当前模型仅支持文本');
+      return {role,content:mm ? blocks : blocks.filter(b=>b.type==='text').map(b=>b.text).join('\n')};
+    });
+    const search = t.tools?.some(tool=>tool.name==='deepseek_web_search');
+    const effort = config.levels.includes(t.output_config?.effort) ? t.output_config.effort : 'low';
+    const limit = t.max_tokens ? 4096 : 16384;
+    const shared = {model:config.model,stream:true};
+    if (mm) return {...shared,system:t.system,messages:history,max_tokens:limit,output_config:{effort},
+      ...(search ? {tools:[{type:'web_search_20250305',name:'web_search'}]} : {})};
+    return {...shared,instructions:t.system,input:history,max_output_tokens:limit,reasoning:{effort},
+      ...(search ? {tools:[{type:'web_search'}],include:['web_search_call.action.sources']} : {})};
+  }
+  // The original renderer groups search calls and results by id and kind.
+  function searchBlock(key, query) {
+    return {type:'server_tool_use',kind:'search',name:'deepseek_web_search',id:key,
+      input:{action:'search',queries:query?[query]:[]}};
+  }
+  function resultsBlock(key, sources, failed) {
+    const content = [];
+    for (const src of Array.isArray(sources) ? sources : []) {
+      let url;
+      try { url=new URL(src.url); } catch { continue; }
+      if (url.protocol !== 'https:' && url.protocol !== 'http:') continue;
+      content.push({type:'web_search_result',url:url.href,title:src.title || url.hostname,
+        snippet:String(src.snippet || src.content || '').slice(0,500),page_age:src.page_age || null});
+    }
+    if (failed) content.push({type:'web_search_tool_result_error',error_code:'search_failed'});
+    return {type:'web_search_tool_result',kind:'search',tool_use_id:key,content};
+  }
+  function* block(index, content_block) {
+    yield {type:'content_block_start',index,content_block};
+    yield {type:'content_block_stop',index};
+  }
+  function* finish(reason='end_turn') {
+    yield {type:'message_delta',delta:{stop_reason:reason}};
+    yield {type:'message_stop'};
+  }
+  async function* stream(key,t,signal,{request,read,ApiError,decode}) {
+    const body = payload(t);
+    async function* events() {
+      const r = await request(endpoint,{method:'POST',signal,headers:{
+        Authorization:'Bearer '+key, 'Content-Type':'application/json', Accept:'text/event-stream'
+      },body:JSON.stringify(body)});
+      if (!r.body || !r.headers.get('content-type')?.includes('text/event-stream')) {
+        const err=await r.json().catch(()=>null);
+        throw new ApiError('protocol',err?.error?.message || err?.base_resp?.status_msg || '接口未返回流式响应');
+      }
+      for await (const {data,event} of read(r.body,signal)) {
+        if (data==='[DONE]') break;
+        let item;
+        try { item=JSON.parse(data); } catch { throw new ApiError('protocol','无法解析流式响应'); }
+        if (item.error || event==='error' || item.type==='error' || item.type==='response.failed')
+          throw new ApiError('stream',item.error?.message || item.response?.error?.message || item.message || '请求失败');
+        yield item;
+      }
+    }
+    if (!mm) {
+      yield* kimiEvents(events(),ApiError);
+      return;
+    }
+    // Only a pause_turn requires replaying the raw tool blocks. Bound automatic retries.
+    for (let turn=0;turn<2;turn++) {
+      const raw=[],partial=new Map(), started=new Set();
+      let reason, stopped=false;
+      for await (const e of events()) {
+        const idx=e.index;
+        if (e.type==='content_block_start') {
+          const b=raw[idx]={...e.content_block};
+          if (b.type==='server_tool_use') continue;
+          if (b.type==='web_search_tool_result') {
+            const source=b.content;
+            const failed=!Array.isArray(source) || source.some(x=>x.type==='web_search_tool_result_error');
+            if (!started.has(b.tool_use_id)) yield* block(idx,searchBlock(b.tool_use_id,''));
+            yield* block(idx,resultsBlock(b.tool_use_id,source,failed));
+            continue;
+          }
+        } else if (e.type==='content_block_delta') {
+          const b=raw[idx],d=e.delta;
+          if (d.type==='input_json_delta') {
+            partial.set(idx,(partial.get(idx)||'')+d.partial_json);
+            continue;
+          }
+          if (b) for (const field of ['text','thinking','signature'])
+            if (typeof d[field]==='string') b[field]=(b[field]||'')+d[field];
+        } else if (e.type==='content_block_stop') {
+          const b=raw[idx];
+          if (b?.type==='server_tool_use') {
+            if (partial.get(idx)) b.input=JSON.parse(partial.get(idx));
+            started.add(b.id);
+            yield* block(idx,searchBlock(b.id,b.input?.query));
+            continue;
+          }
+          if (b?.type==='web_search_tool_result') continue;
+        } else if (e.type==='message_delta') {
+          reason=e.delta?.stop_reason ?? reason;
+          continue;
+        } else if (e.type==='message_stop') { stopped=true; break; }
+        const parsed=decode(e);
+        if (parsed) yield parsed;
+      }
+      if (!stopped) throw new ApiError('interrupted','流式响应中断');
+      if (reason!=='pause_turn') {
+        yield* finish(reason);
+        return;
+      }
+      body.messages.push({role:'assistant',content:raw.filter(Boolean)});
+    }
+    throw new ApiError('stream','搜索达到本轮上限，请缩小问题范围后重试。');
+  }
+
+  async function* kimiEvents(events,ApiError) {
+    let seq=0,active, hasText=false;
+    const searches=new Map(), sent=new Set();
+    function* close() {
+      if (active) yield {type:'content_block_stop', index:active.index};
+      active=null;
+    }
+    function* append(pos,kind,value) {
+      if (!value) return;
+      if (active?.key!==pos+kind) {
+        yield* close();
+        active={key:pos+kind,index:seq++};
+        yield {type:'content_block_start',index:active.index,content_block:{type:kind,[kind]:''}};
+      }
+      sent.add(pos+kind);
+      if (kind==='text') hasText=true;
+      yield {type:'content_block_delta',index:active.index,delta:{type:kind+'_delta',[kind]:value}};
+    }
+    function* emitItem(pos,item,final) {
+      if (!item) return;
+      if (item.type==='web_search_call') {
+        const key=item.id || 'kimi-'+pos;
+        const state=searches.get(key);
+        if (state==='done') return;
+        yield* close();
+        if (!state) {
+          yield* block(seq++,searchBlock(key,item.action?.query));
+          searches.set(key,'started');
+        }
+        const sources=item.action?.sources;
+        if (sources?.length || final || item.status==='failed') {
+          yield* block(seq++,resultsBlock(key,sources,item.status==='failed'));
+          searches.set(key,'done');
+        }
+      } else if (final) {
+        const kind=item.type==='reasoning'?'thinking':'text';
+        const parts=item.summary?.length ? item.summary : item.content;
+        if (!sent.has(pos+kind) && Array.isArray(parts))
+          yield* append(pos,kind,parts.map(p=>p.text||'').join(''));
+      }
+    }
+    yield {type:'message_start',message:{}};
+    for await (const e of events) {
+      const pos=e.output_index??0;
+      switch(e.type) {
+        case 'response.output_item.added':
+          if (e.item?.type==='web_search_call' && e.item.action?.query) yield* emitItem(pos,e.item,false);
+          break;
+        case 'response.output_item.done':
+          yield* emitItem(pos,e.item,e.item?.type!=='web_search_call');
+          break;
+        case 'response.reasoning_summary_text.delta':
+        case 'response.reasoning_text.delta':
+          yield* append(pos,'thinking',e.delta); break;
+        case 'response.output_text.delta':
+        case 'response.refusal.delta':
+          yield* append(pos,'text',e.delta); break;
+        case 'response.completed':
+        case 'response.incomplete': {
+          const r=e.response??{};
+          for (const [i,item] of (r.output||[]).entries()) yield* emitItem(i,item,true);
+          if (!hasText && r.output_text) yield* append(pos,'text',r.output_text);
+          for (const [key,status] of searches) if (status!=='done') yield* block(seq++,resultsBlock(key,[]));
+          yield* close();
+          if (!hasText) throw new ApiError('stream',r.error?.message || '未收到回答正文，请调低思考强度后重试。');
+          yield* finish(e.type==='response.incomplete'?'max_tokens':'end_turn');
+          return;
+        }
+      }
+    }
+    throw new ApiError('interrupted','流式响应中断');
+  }
+  return Object.freeze({ds,mm,config,modelName,picker,send,verifyURL,stream,memoryKey,readMemory,syncMemory});
+})();

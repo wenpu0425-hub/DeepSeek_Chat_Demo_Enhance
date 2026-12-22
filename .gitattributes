@@ -1,0 +1,7 @@
+* text=auto eol=lf
+# Build inputs and generated assets are checked byte for byte.
+static/js/main.*.js -text
+static/js/byok.js -text
+static/memory/*.js binary
+static/media/* binary
+deepseek.html -text
