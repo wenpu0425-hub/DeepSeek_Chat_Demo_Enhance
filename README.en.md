@@ -20,7 +20,7 @@ The reasoning slider supports mouse and touch dragging; dragging right raises th
 
 ## Memory and long conversations
 
-All three providers share one memory list. API keys and chat histories stay separate. Switching providers reloads the page, so save any unsent drafts first.
+All three providers share one memory list and one chat list. API keys remain provider-specific. Switching providers restores the current conversation so you can continue with the new model. Save any unsent drafts first. Relevant conversation context is sent to the newly selected provider.
 
 Write one entry per line under **Settings → General → Global memory**, or send commands like these in chat.
 
@@ -35,7 +35,7 @@ Write one entry per line under **Settings → General → Global memory**, or se
 
 ## Upgrading
 
-On the same site and browser profile, the first launch merges existing memory lists and leaves the originals intact. **Review the shared list before using a new provider.** Selected entries are sent to that provider. The [original DeepSeek-only version](https://wenpu0425-hub.github.io/DeepSeek_Chat_Demo_Enhance/deepseek.html) remains available.
+On the same site and browser profile, the first launch merges existing memory lists, chats and attachments and leaves the originals intact. **Review your conversation and shared memory before continuing with a new provider.** The [original DeepSeek-only version](https://wenpu0425-hub.github.io/DeepSeek_Chat_Demo_Enhance/deepseek.html) remains available with its own legacy database.
 
 API keys are stored in plaintext in browser `localStorage`. Scripts on the same origin can read them. Use trusted devices and sites. Data does not sync automatically across devices. When deploying, include the entire `static/` directory and the licenses. Never commit API keys.
 

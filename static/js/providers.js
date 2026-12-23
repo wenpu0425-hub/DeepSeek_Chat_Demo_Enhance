@@ -1,4 +1,4 @@
-// Only the global memory is shared. Keep credentials and sessions provider-specific.
+// Share conversations and global memory. Keep credentials provider-specific.
 const BYOK = (() => {
   'use strict';
   const providers = {
@@ -14,6 +14,108 @@ const BYOK = (() => {
   try { saved = localStorage.getItem('byok:provider'); } catch {}
   const id = [requested, saved, 'deepseek'].find(k => Object.hasOwn(providers, k));
   const config = providers[id];
+  const historyDB = 'byok-shared-history';
+  const historyStores = ['sessions','sessionSummaries','files','sessionsStaging','filesStaging','migrations'];
+  const selectionKey = 'byok:active-chat';
+  let historyReady;
+
+  function dbRequest(request) {
+    return new Promise((resolve,reject)=>{
+      request.onsuccess=()=>resolve(request.result);
+      request.onerror=()=>reject(request.error);
+    });
+  }
+  function transactionDone(tx) {
+    return new Promise((resolve,reject)=>{
+      tx.oncomplete=resolve;
+      tx.onabort=()=>reject(tx.error || Error('History transaction aborted'));
+      tx.onerror=()=>reject(tx.error);
+    });
+  }
+  function openLegacy(name) {
+    return new Promise((resolve,reject)=>{
+      const request=indexedDB.open(name);
+      let absent=false;
+      // Missing databases must not turn into empty legacy databases.
+      request.onupgradeneeded=()=>{absent=true;request.transaction.abort();};
+      request.onsuccess=()=>resolve(request.result);
+      request.onerror=()=>absent?resolve(null):reject(request.error);
+      request.onblocked=()=>reject(Error('Close the old chat page and retry'));
+    });
+  }
+  async function migrateProvider(db,key,provider) {
+    if (await dbRequest(db.transaction('migrations').objectStore('migrations').get(key))) return;
+    const legacy=await openLegacy(provider.db);
+    let sessions=[],files=[];
+    if (legacy) {
+      try {
+        if (legacy.objectStoreNames.contains('sessions')) {
+          const stores=['sessions'];
+          if (legacy.objectStoreNames.contains('files')) stores.push('files');
+          const tx=legacy.transaction(stores), done=transactionDone(tx);
+          [sessions,files]=await Promise.all([
+            dbRequest(tx.objectStore('sessions').getAll()),
+            stores.includes('files')?dbRequest(tx.objectStore('files').getAll()):[],
+            done
+          ]);
+        }
+      } finally { legacy.close(); }
+    }
+    const prefix='legacy:'+key+':';
+    const tx=db.transaction(['sessions','sessionSummaries','files','migrations'],'readwrite');
+    const done=transactionDone(tx), marker=tx.objectStore('migrations');
+    // The marker and migrated records commit together, even if two tabs start at once.
+    try {
+      if (!await dbRequest(marker.get(key))) {
+        for (const file of files) tx.objectStore('files').put({...file,id:prefix+file.id});
+        for (const session of sessions) {
+          const migrated={...session,id:prefix+session.id,messages:session.messages.map(message=>{
+            if(message.role==='assistant') return {...message,model:message.model || provider.model};
+            if(message.role!=='user') return message;
+            return {...message,files:(message.files||[]).map(file=>({...file,id:prefix+file.id,serverProvider:key}))};
+          })};
+          tx.objectStore('sessions').put(migrated);
+          tx.objectStore('sessionSummaries').put({
+            id:migrated.id,title:migrated.title,createdAt:migrated.createdAt,updatedAt:migrated.updatedAt,
+            fileIds:[...new Set(migrated.messages.flatMap(message=>message.role==='user'?message.files.map(file=>file.id):[]))]
+          });
+        }
+        marker.put({id:key});
+      }
+    } catch(error) {
+      tx.abort();
+      await done.catch(()=>{});
+      throw error;
+    }
+    await done;
+  }
+  async function initializeHistory() {
+    const request=indexedDB.open(historyDB,11);
+    request.onupgradeneeded=()=>{
+      const db=request.result;
+      for (const name of historyStores) {
+        if (!db.objectStoreNames.contains(name)) db.createObjectStore(name,{keyPath:'id'});
+      }
+      const summary=request.transaction.objectStore('sessionSummaries');
+      if (!summary.indexNames.contains('fileIds')) summary.createIndex('fileIds','fileIds',{multiEntry:true});
+    };
+    const db=await dbRequest(request);
+    try {
+      for (const [key,provider] of Object.entries(providers)) await migrateProvider(db,key,provider);
+    } finally { db.close(); }
+  }
+  function ensureHistory() {
+    return historyReady??=initializeHistory().catch(error=>{historyReady=null;throw error;});
+  }
+  function activeChat() {
+    try { return sessionStorage.getItem(selectionKey); } catch { return null; }
+  }
+  function rememberChat(chat) {
+    try {
+      if(chat) sessionStorage.setItem(selectionKey,chat);
+      else sessionStorage.removeItem(selectionKey);
+    } catch {}
+  }
   const memoryKey = 'byok:global-memory';
   function readMemory() {
     try {
@@ -83,6 +185,28 @@ const BYOK = (() => {
           {type:mime,lastModified:file.lastModified});
     });
   }
+  function canUseFile(file) {
+    if (ds) return true;
+    if (!file.isImage || file.size>maxImageBytes) return false;
+    const mime=imageMime({name:file.name,type:file.mimeType});
+    return (mm?mmMimes:kimiMimes).includes(mime);
+  }
+  function canReuseFile(file) {
+    return !!file.serverId && canUseFile(file) &&
+      (ds ? !file.serverId.startsWith('data:') && (!file.serverProvider || file.serverProvider===id)
+          : /^data:image\/[a-z0-9.+-]+;base64,/i.test(file.serverId));
+  }
+  function attachmentBlocks(files) {
+    return files.flatMap(file=>{
+      if (!canReuseFile(file)) return [];
+      return ds?[{type:file.isImage?'image':'document',source:{type:'file',file_id:file.serverId}}]
+        :[{type:'image',source:{type:'url',url:file.serverId}}];
+    });
+  }
+  function attachmentNotes(files) {
+    return files.filter(file=>!canReuseFile(file)).map(file=>
+      (cn()?'[历史附件未能传给当前模型：':'[Previous attachment unavailable to this model: ')+file.name+']').join('\n');
+  }
   function upload(file, signal) {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) { reject(signal.reason || new Error('已取消')); return; }
@@ -131,15 +255,19 @@ const BYOK = (() => {
       window.addEventListener('pointercancel', end, true);
     };
   }
-  function picker(jsx, busy, dirty, settings) {
+  function picker(jsx, busy, dirty, flush, settings) {
     const zh = cn();
-    function switchTo(next) {
+    async function switchTo(next) {
       if (busy() || document.querySelector('[aria-busy="true"]')) {
         alert(zh ? '请等待当前任务完成，或先停止生成。' : 'Finish or stop the current request first.');
         return;
       }
       if ((dirty() || document.querySelector('input[type=password]')?.value) &&
           !confirm(zh ? '切换模型会丢弃未提交的输入。继续切换吗？' : 'Discard unsent input and switch?')) return;
+      if (!await flush()) {
+        alert(zh?'对话尚未保存，请稍后再切换模型。':'Conversation has not been saved. Please try again.');
+        return;
+      }
       const url = new URL(location.href);
       url.searchParams.set('provider', next);
       try { localStorage.setItem('byok:provider', next); } catch {}
@@ -152,7 +280,7 @@ const BYOK = (() => {
           children:p.label
         }, key))}, 'tabs'),
       jsx('span',{className:'byok-model',children:settings
-        ? (zh?'三家共享全局记忆，密钥和聊天记录各自独立':'Shared memory · Separate keys and chat histories')
+        ? (zh?'三家共享对话和记忆，密钥各自独立':'Shared chats and memory · Separate keys')
         : modelName},'label')
     ]});
   }
@@ -380,5 +508,6 @@ const BYOK = (() => {
     }
     throw new ApiError('interrupted','流式响应中断');
   }
-  return Object.freeze({ds,mm,config,modelName,picker,send,verifyURL,stream,memoryKey,readMemory,syncMemory,checkFiles,upload,slider});
+  return Object.freeze({id,ds,mm,config,modelName,picker,send,verifyURL,stream,memoryKey,readMemory,syncMemory,checkFiles,upload,slider,
+    historyDB,ensureHistory,activeChat,rememberChat,canUseFile,canReuseFile,attachmentBlocks,attachmentNotes});
 })();

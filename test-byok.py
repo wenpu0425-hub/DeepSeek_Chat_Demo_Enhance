@@ -106,7 +106,7 @@ def run(browser):
             summary=body.get('instructions',body.get('system','')).startswith('Summarize')
             search=any(t.get('type') in ('web_search','deepseek_web_search','web_search_20250305')
                        for t in body.get('tools',[]))
-            target='压缩摘要' if summary else name+'回答'+str(len(calls))
+            target='压缩摘要' if summary else (name+'跨模型回复' if '继续跨模型对话' in json.dumps(body,ensure_ascii=False) else name+'回答'+str(len(calls)))
             if is_kimi:
                 events=kimi(search,target)
             else:
@@ -142,6 +142,7 @@ def run(browser):
             if pos==0:
                 page.goto(SITE+'?provider=deepseek')
             else:
+                previous=PROFILES[pos-1][0]
                 page.locator('main').get_by_role('button',name=name,exact=True).click()
                 page.wait_for_url(SITE+'?provider='+name.lower())
             field=page.locator('input[type=password]')
@@ -150,6 +151,9 @@ def run(browser):
             field.wait_for(state='hidden')
             if button('关闭').is_visible():
                 button('关闭').click()
+            if pos:
+                page.get_by_text(previous+'回答'+str(last_answer),exact=True).first.wait_for()
+                page.get_by_role('button',name='开启新对话').first.click()
             assert page.locator('input[type=range]').get_attribute('max')==str(len(levels)-1)
             assert button('上传文件').is_visible()
             if not ds:
@@ -243,20 +247,53 @@ def run(browser):
             else:
                 assert PNG_B64 in json.dumps(calls[-1])
             assert not errors,errors
+            last_answer=nxt
             print('PASS',name,'auth, image upload, efforts, search on/off, SSE, memory, summary, multi-turn')
-        assert sorted(page.evaluate('indexedDB.databases().then(d=>d.map(x=>x.name))'))==sorted(p[1] for p in PROFILES)
+        assert 'byok-shared-history' in page.evaluate('indexedDB.databases().then(d=>d.map(x=>x.name))')
+        assert page.evaluate("""async()=>{
+          const db=await new Promise((resolve,reject)=>{const r=indexedDB.open('byok-shared-history');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
+          try{return await new Promise((resolve,reject)=>{const r=db.transaction('sessions').objectStore('sessions').count();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}finally{db.close()}
+        }""")==3
         page.locator('main').get_by_role('button',name='DeepSeek',exact=True).click()
         page.wait_for_url(SITE+'?provider=deepseek')
         page.locator('main textarea').wait_for()
         assert page.evaluate("localStorage.getItem('chat-demo:api-key')")=='test-DeepSeek'
         assert not page.locator('input[type=password]').count()
+        see('Kimi回答'+str(last_answer))
+        name,db,origin,model,levels=PROFILES[0]
+        ds=True
+        is_kimi=False
+        key='test-DeepSeek'
+        calls.clear()
+        send('换成 DeepSeek 继续')
+        see('DeepSeek回答1')
+        assert 'Kimi回答'+str(last_answer) in str(calls[-1])
+        assert 'file_pixel' in str(calls[-1])
+        assert PNG_URL not in str(calls[-1])
+        # Switch back from DS to each provider in the same chat.
+        for target in (1,2):
+            name,db,origin,model,levels=PROFILES[target]
+            ds=False
+            is_kimi=target==2
+            key='test-'+name
+            calls.clear()
+            page.locator('main').get_by_role('button',name=name,exact=True).click()
+            page.wait_for_url(SITE+'?provider='+name.lower())
+            see('DeepSeek回答1')
+            send('继续跨模型对话')
+            see(name+'跨模型回复')
+            serialized=json.dumps(calls[-1],ensure_ascii=False)
+            assert 'DeepSeek回答1' in serialized
+            assert PNG_B64 in serialized
+            assert 'file_pixel' not in serialized and 'deepseek_web_search' not in serialized
+        assert not errors,errors
         for width in (360,390,820,1280):
             page.set_viewport_size(dict(width=width,height=800))
             page.wait_for_timeout(220)
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
             rect=button('发送').bounding_box()
             assert rect and rect['x']+rect['width']<=width
-        print('PASS provider isolation, switching, layout')
+        print('PASS shared history, active chat, cross-provider image context, credentials and layout')
         def editor(tab):
             tab.get_by_role('button',name='设置',exact=True).click()
             tab.get_by_role('tab',name='通用设置').click()
@@ -314,10 +351,76 @@ def run(browser):
         raise
 
 
+def migration(browser):
+    page=browser.new_page(locale='zh-CN')
+    page.set_default_timeout(6000)
+    page.route('**/*',lambda r:r.continue_() if r.request.url.startswith('file:') else r.abort())
+    # Seed the original databases before loading the updated application.
+    page.goto(SITE.replace('index.html','deepseek.html'))
+    page.evaluate("""async profiles=>{
+      for(const [name,dbName,origin,model] of profiles){
+        localStorage.setItem(dbName+':api-key','test-'+name);
+        const db=await new Promise((resolve,reject)=>{
+          const r=indexedDB.open(dbName,11);
+          r.onupgradeneeded=()=>{
+            for(const store of ['sessions','sessionSummaries','files','sessionsStaging','filesStaging'])
+              r.result.createObjectStore(store,{keyPath:'id'});
+            r.transaction.objectStore('sessionSummaries').createIndex('fileIds','fileIds',{multiEntry:true});
+          };
+          r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);
+        });
+        const done=new Promise((resolve,reject)=>{
+          const tx=db.transaction(['sessions','sessionSummaries','files'],'readwrite');
+          const time=Date.now();
+          const user={id:'u',role:'user',content:'旧问题 '+name,createdAt:time,parentId:null,selectedChildId:'a',
+            files:[{id:'identical-file',name:'old.png',isImage:true,size:1,mimeType:'image/png',serverId:'legacy-file'}]};
+          const assistant={id:'a',role:'assistant',model,createdAt:time,parentId:'u',selectedChildId:null,
+            status:'done',stopReason:'end_turn',blocks:[{type:'text',text:'旧答案 '+name}]};
+          const title='旧会话 '+name;
+          tx.objectStore('sessions').put({id:'identical-chat',title,createdAt:time,updatedAt:time,rootMessageId:'u',messages:[user,assistant]});
+          tx.objectStore('sessionSummaries').put({id:'identical-chat',title,createdAt:time,updatedAt:time,fileIds:['identical-file']});
+          tx.objectStore('files').put({id:'identical-file',blob:new Blob([name],{type:'image/png'})});
+          tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);
+        });
+        await done;db.close();
+      }
+    }""",PROFILES)
+    page.goto(SITE+'?provider=deepseek')
+    for name,*_ in PROFILES:
+        page.get_by_text('旧会话 '+name,exact=True).first.wait_for()
+    page.get_by_text('旧会话 MiniMax',exact=True).first.click()
+    page.get_by_text('旧答案 MiniMax',exact=True).first.wait_for()
+    page.locator('main').get_by_role('button',name='Kimi',exact=True).click()
+    page.wait_for_url(SITE+'?provider=kimi')
+    page.get_by_text('旧答案 MiniMax',exact=True).first.wait_for()
+    assert page.evaluate("""async()=>{
+      const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(BYOK.historyDB);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
+      const get=store=>new Promise((resolve,reject)=>{const r=db.transaction(store).objectStore(store).getAll();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
+      try{
+        const [sessions,files,markers]=await Promise.all(['sessions','files','migrations'].map(get));
+        const contents=await Promise.all(files.map(f=>f.blob.text()));
+        return sessions.length===3 && new Set(sessions.map(s=>s.id)).size===3 &&
+          sessions.every(s=>files.some(f=>f.id===s.messages[0].files[0].id)) &&
+          contents.sort().join(',')==='DeepSeek,Kimi,MiniMax' && markers.length===3;
+      }finally{db.close()}
+    }""")
+    page.reload()
+    page.get_by_text('旧答案 MiniMax',exact=True).first.wait_for()
+    for name,*_ in PROFILES:
+        page.get_by_text('旧会话 '+name,exact=True).first.wait_for()
+    assert page.evaluate("""async()=>{
+      const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(BYOK.historyDB);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
+      try{return await new Promise((resolve,reject)=>{const r=db.transaction('sessions').objectStore('sessions').count();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}finally{db.close()}
+    }""")==3
+    page.close()
+    print('PASS migration of three old databases, colliding IDs, image blobs, reload and selection')
+
+
 if __name__=='__main__':
     with sync_playwright() as pw:
         browser=pw.chromium.launch(channel='chrome')
         try:
             run(browser)
+            migration(browser)
         finally:
             browser.close()

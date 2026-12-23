@@ -27,12 +27,28 @@ change('async function*S(e,t,n){let r=await b(', 'async function*S(e,t,n){if(!BY
 change('let ef="deepseek-flash",ep="该助手为DeepSeek，由深度求索公司创造。"',
        'let ef=BYOK.config.model,ep=BYOK.ds?"该助手为DeepSeek，由深度求索公司创造。":"你是 "+BYOK.modelName+" 助手。"');
 change('ek(e)?.title||eg.add(s)', 'ek(e)?.title||(BYOK.ds?eg.add(s):eP(e,p=>({...p,title:n.question.content.trim().slice(0,32)})))');
-change('l.push(es(t),eo(n))','l.push(es(t),BYOK.mm?eo(n,!0,!0):eo(n))');
-change('let et=e=>e.flatMap(e=>{let{serverId:t,isImage:n}=e;return t?[{type:n?"image":"document",source:{type:"file",file_id:t}}]:[]}),',
-       'let et=e=>e.flatMap(e=>{let{serverId:t,isImage:n}=e;if(!t)return[];return BYOK.ds?[{type:n?"image":"document",source:{type:"file",file_id:t}}]:n?[{type:"image",source:{type:"url",url:t}}]:[]}),');
+// Foreign reasoning, tool IDs, signatures and citations are not valid on another provider.
+change('l.push(es(t),eo(n))','l.push(es(t),n.model===ef&&BYOK.ds?eo(n):{role:"assistant",content:eo(n,!0,!0).content.filter(b=>b.type==="text"||BYOK.mm&&n.model===ef&&b.type==="thinking")})');
+change('s(n.latestReminder),l.push','s(n.model===ef?n.latestReminder:null),l.push');
+change('let et=e=>e.flatMap(e=>{let{serverId:t,isImage:n}=e;return t?[{type:n?"image":"document",source:{type:"file",file_id:t}}]:[]}),','let et=BYOK.attachmentBlocks,');
+change('let{content:t,files:n}=e,r=et(n);return','let{content:t,files:n}=e,r=et(n),note=BYOK.attachmentNotes(n);if(note)t=[t,note].filter(Boolean).join("\\n");return');
+change('(t.content||0!==et(t.files).length)','(t.content||t.files.length>0)');
+change('if(t.serverId)return t.serverId;let n=F.getState().tasks[t.id]','if(!BYOK.canUseFile(t))return null;if(BYOK.canReuseFile(t))return t.serverId;let n=F.getState().tasks[t.id]');
+change('t.serverId||a.has(t.id)||c.has(t.id)||c.set(t.id,t)','BYOK.canReuseFile(t)||!BYOK.canUseFile(t)||a.has(t.id)||c.has(t.id)||c.set(t.id,t)');
+change('{...e,serverId:t.get(e.id)??null}','{...e,serverId:t.get(e.id)??null,serverProvider:BYOK.id}');
+change('return{id:t,serverId:n,name:r,size:i,isImage:a,mimeType:l}','return{id:t,serverId:n,serverProvider:BYOK.id,name:r,size:i,isImage:a,mimeType:l}');
+// Continue-generation uses the original provider's partial response. Regeneration uses the current one.
+change('r&&ea(n)?','r&&n.model===ef&&ea(n)?');
+change('let s={...l,status:"pending",error:void 0};ez(e,s)','let s=l.model===ef?{...l,status:"pending",error:void 0}:{...l,...eH(),id:l.id};ez(e,s)');
 change('t((await (0,g.QM)(e,l,w(r,i),a)).id)','t(BYOK.ds?(await (0,g.QM)(e,l,w(r,i),a)).id:await BYOK.upload(l,a))');
 change('href:"https://platform.deepseek.com/top_up"','href:BYOK.config.billing');
-change('("chat-demo",{upgrade','(BYOK.config.db,{upgrade');
+// The migration runs before opening the shared database through the upstream wrapper.
+change('F=()=>_??=(function(e,{blocked:t,upgrade:n,blocking:r,terminated:i}={})','F=()=>_??=BYOK.ensureHistory().then(()=>(function(e,{blocked:t,upgrade:n,blocking:r,terminated:i}={})');
+change('("chat-demo",{upgrade','(BYOK.historyDB,{upgrade');
+change('multiEntry:!0})}}).catch(e=>{throw _=null,e})','multiEntry:!0})}})).catch(e=>{throw _=null,e})');
+change('e===eT&&ex({ready:!0,sessions:eb(t)})','e===eT&&(ex({ready:!0,sessions:eb(t)}),t.some(e=>e.id===BYOK.activeChat())&&eZ(BYOK.activeChat()))');
+change('eO=()=>{let e=()=>','eO=()=>{let unsubscribe=ev.subscribe((state,prev)=>{if(state.activeId!==prev.activeId)BYOK.rememberChat(state.activeId)});let e=()=>');
+change('()=>{document.removeEventListener("visibilitychange",t),window.removeEventListener("pagehide",e)}','()=>{unsubscribe(),document.removeEventListener("visibilitychange",t),window.removeEventListener("pagehide",e)}');
 const settings=js.slice(js.indexOf('let l="chat-demo:api-key"'),js.indexOf('}},5725(e)'));
 change(settings,settings.replaceAll('"chat-demo:', 'BYOK.config.db+":'));
 // Keep the existing editor and /remember command on the same shared key.
@@ -73,7 +89,7 @@ change('(0,a.jsx)("span",{className:nx.F0,children:n("search")})',
        'BYOK.ds?(0,a.jsx)("span",{className:nx.F0,children:n("search")}):null');
 change('deactivatedSearchTooltip:"按需搜索网页"','deactivatedSearchTooltip:BYOK.ds?"按需搜索网页":"按需联网，搜索费 0.03 元/次，另计模型用量"');
 change('deactivatedSearchTooltip:"Search the web when necessary"','deactivatedSearchTooltip:BYOK.ds?"Search when needed":"CNY 0.03 per search plus model usage"');
-const pick='BYOK.picker(a.jsx,()=>ev.getState().importingHistory||Object.keys(ev.getState().streaming).length>0||eL.size>0,()=>Array.from(H.getState().drafts.values()).some(q=>q.text||q.attachments.length),';
+const pick='BYOK.picker(a.jsx,()=>ev.getState().importingHistory||Object.keys(ev.getState().streaming).length>0||eL.size>0,()=>Array.from(H.getState().drafts.values()).some(q=>q.text||q.attachments.length),async()=>{eR();for(let i=0;i<100&&ej.size;i++)await new Promise(resolve=>setTimeout(resolve,50));BYOK.rememberChat(ey().activeId);return !ej.size&&!Object.keys(ey().streaming).length},';
 change('children:[(0,a.jsx)(nk,{items:l,onRetry:L,onRemove:E})','children:['+pick+'false),(0,a.jsx)(nk,{items:l,onRetry:L,onRemove:E})');
 change('children:[(0,a.jsx)(l5,{editor:i})','children:['+pick+'true),(0,a.jsx)(l5,{editor:i})');
 // No DS voice clips or settings can leak into other providers. Images work on all three.
